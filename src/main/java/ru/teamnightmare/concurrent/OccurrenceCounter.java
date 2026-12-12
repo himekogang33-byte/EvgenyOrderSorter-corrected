@@ -17,6 +17,7 @@ import java.util.concurrent.Future;
 
 /** Многопоточный подсчёт повторений заказов по выбранным полям. */
 public final class OccurrenceCounter {
+
     private OccurrenceCounter() {
     }
 
@@ -32,83 +33,116 @@ public final class OccurrenceCounter {
     }
 
     /** Использует доступное число процессоров (но не менее одного потока). */
-    public static Map<OccurrenceKey, Long> count(Collection<Order> orders, Set<Field> selectedFields) {
-        return count(orders, selectedFields, Runtime.getRuntime().availableProcessors());
+    public static Map<OccurrenceKey, Long> count(
+            Collection<Order> orders,
+            Set<Field> selectedFields) {
+
+        return count(orders, selectedFields,
+                Runtime.getRuntime().availableProcessors());
     }
 
     /**
      * Разбивает коллекцию на части и считает каждую часть отдельной задачей.
      * Возвращает количество всех групп, включая те, которые встретились один раз.
      */
-    public static Map<OccurrenceKey, Long> count(Collection<Order> orders,
-                                                  Set<Field> selectedFields,
-                                                  int threadCount) {
+    public static Map<OccurrenceKey, Long> count(
+            Collection<Order> orders,
+            Set<Field> selectedFields,
+            int threadCount) {
+
         Objects.requireNonNull(orders, "Коллекция заказов не должна быть null");
         Objects.requireNonNull(selectedFields, "Набор полей не должен быть null");
+
         if (selectedFields.isEmpty()) {
-            throw new IllegalArgumentException("Нужно выбрать хотя бы одно поле для подсчёта");
+            throw new IllegalArgumentException(
+                    "Нужно выбрать хотя бы одно поле для подсчёта");
         }
+
         if (threadCount < 1) {
-            throw new IllegalArgumentException("Количество потоков должно быть больше нуля");
+            throw new IllegalArgumentException(
+                    "Количество потоков должно быть больше нуля");
         }
 
         Set<Field> fields = EnumSet.copyOf(selectedFields);
         List<Order> snapshot = new ArrayList<>(orders);
+
         if (snapshot.isEmpty()) {
             return Map.of();
         }
 
         int workers = Math.min(threadCount, snapshot.size());
         int chunkSize = (snapshot.size() + workers - 1) / workers;
-        ExecutorService executor = Executors.newFixedThreadPool(workers);
-        try {
+
+        try (ExecutorService executor = Executors.newFixedThreadPool(workers)) {
+
             List<Future<Map<OccurrenceKey, Long>>> tasks = new ArrayList<>();
+
             for (int start = 0; start < snapshot.size(); start += chunkSize) {
                 int from = start;
                 int to = Math.min(start + chunkSize, snapshot.size());
-                tasks.add(executor.submit(() -> countPart(snapshot.subList(from, to), fields)));
+
+                tasks.add(executor.submit(
+                        () -> countPart(snapshot.subList(from, to), fields)));
             }
 
             Map<OccurrenceKey, Long> result = new HashMap<>();
+
             for (Future<Map<OccurrenceKey, Long>> task : tasks) {
                 for (Map.Entry<OccurrenceKey, Long> entry : task.get().entrySet()) {
                     result.merge(entry.getKey(), entry.getValue(), Long::sum);
                 }
             }
+
             return Map.copyOf(result);
+
         } catch (InterruptedException exception) {
             Thread.currentThread().interrupt();
-            throw new IllegalStateException("Подсчёт повторений был прерван", exception);
+            throw new IllegalStateException(
+                    "Подсчёт повторений был прерван", exception);
+
         } catch (ExecutionException exception) {
-            throw new IllegalStateException("Не удалось выполнить подсчёт повторений", exception.getCause());
-        } finally {
-            executor.shutdownNow();
+            throw new IllegalStateException(
+                    "Не удалось выполнить подсчёт повторений",
+                    exception.getCause());
         }
     }
 
     /** Возвращает только группы, которые встретились более одного раза. */
-    public static Map<OccurrenceKey, Long> countDuplicates(Collection<Order> orders,
-                                                            Set<Field> selectedFields,
-                                                            int threadCount) {
-        Map<OccurrenceKey, Long> all = count(orders, selectedFields, threadCount);
+    public static Map<OccurrenceKey, Long> countDuplicates(
+            Collection<Order> orders,
+            Set<Field> selectedFields,
+            int threadCount) {
+
+        Map<OccurrenceKey, Long> all =
+                count(orders, selectedFields, threadCount);
+
         Map<OccurrenceKey, Long> duplicates = new HashMap<>();
+
         all.forEach((key, amount) -> {
             if (amount > 1) {
                 duplicates.put(key, amount);
             }
         });
+
         return Map.copyOf(duplicates);
     }
 
-    private static Map<OccurrenceKey, Long> countPart(List<Order> orders, Set<Field> fields) {
+    private static Map<OccurrenceKey, Long> countPart(
+            List<Order> orders,
+            Set<Field> fields) {
+
         Map<OccurrenceKey, Long> counts = new HashMap<>();
+
         for (Order order : orders) {
             OccurrenceKey key = new OccurrenceKey(
                     fields.contains(Field.ORDER_NUMBER) ? order.orderNumber() : null,
                     fields.contains(Field.STATUS_CODE) ? order.statusCode() : null,
-                    fields.contains(Field.AMOUNT_KOPECKS) ? order.amountKopecks() : null);
+                    fields.contains(Field.AMOUNT_KOPECKS) ? order.amountKopecks() : null
+            );
+
             counts.merge(key, 1L, Long::sum);
         }
+
         return counts;
     }
 }
